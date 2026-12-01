@@ -555,20 +555,26 @@ if __name__ == "__main__":
   if not os.path.exists(os.path.join(MASTER_DIR, "master_meta.json")):
     ArchiveProcessor.process_archive(ARCHIVE_PATH, output_dir=MASTER_DIR, chunk_size=50000)
 
-  # Gamma sweep settings (claybabe, 2026-11-30): the active entry is the
-  # starting point for the sweep; add entries here to sweep more of the
-  # gamma schedule space. The schedule holds gamma_start until
-  # gamma_delay_epochs, then ramps linearly to gamma_end at
-  # gamma_ramp_end_epoch (total_epochs is 180, so the ramp ends at 120).
+  # Gamma grid search (claybabe, 2026-11-30): the first entry is the
+  # sweep point from claybabe's email; the other five each change one
+  # knob of that schedule, so the 6 runs of the loop below grid the
+  # gamma schedule space with no extra runs added. The schedule holds
+  # gamma_start until gamma_delay_epochs, then ramps linearly to
+  # gamma_end at gamma_ramp_end_epoch (total_epochs is 180).
   GAMMA_SWEEP = [
-      dict(
-          gamma_start=0.2,
-          gamma_end=0.10,
-          gamma_delay_epochs=10,
-          gamma_ramp_end_epoch=120,
-      ),
+      # 0: claybabe's anchor point, exactly as emailed.
+      dict(gamma_start=0.20, gamma_end=0.10, gamma_delay_epochs=10, gamma_ramp_end_epoch=120),
+      # 1: higher start (the constructor default), rest as anchor.
+      dict(gamma_start=0.35, gamma_end=0.10, gamma_delay_epochs=10, gamma_ramp_end_epoch=120),
+      # 2: lower end, rest as anchor.
+      dict(gamma_start=0.20, gamma_end=0.05, gamma_delay_epochs=10, gamma_ramp_end_epoch=120),
+      # 3: no delay, the ramp starts at epoch 0.
+      dict(gamma_start=0.20, gamma_end=0.10, gamma_delay_epochs=0, gamma_ramp_end_epoch=120),
+      # 4: later delay (the constructor default), rest as anchor.
+      dict(gamma_start=0.20, gamma_end=0.10, gamma_delay_epochs=20, gamma_ramp_end_epoch=120),
+      # 5: faster ramp, done by epoch 60.
+      dict(gamma_start=0.20, gamma_end=0.10, gamma_delay_epochs=10, gamma_ramp_end_epoch=60),
   ]
-  gamma_cfg = GAMMA_SWEEP[0]
 
   # Build the dataset ONCE, before the run loop (claybabe, 2026-11-30):
   # the builder used to sit inside the loop, so every run rebuilt a
@@ -597,8 +603,16 @@ if __name__ == "__main__":
   num_classes = meta["num_classes"]
 
   for run in range(6):
+    # One grid point per run: run i trains with GAMMA_SWEEP[i], and the
+    # combination is spelled out in the run name so the checkpoints and
+    # logs say which gamma schedule produced them.
+    gamma_cfg = GAMMA_SWEEP[run]
+    gamma_tag = (
+        f"gs{gamma_cfg['gamma_start']:.2f}_ge{gamma_cfg['gamma_end']:.2f}"
+        f"_d{gamma_cfg['gamma_delay_epochs']}_r{gamma_cfg['gamma_ramp_end_epoch']}"
+    ).replace(".", "p")
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_name = f"TEST_{timestamp}_run_{run}"
+    run_name = f"TEST_{timestamp}_run_{run}_{gamma_tag}"
     run_dir = os.path.join("checkpoints", run_name)
     os.makedirs(run_dir, exist_ok=True)
 
