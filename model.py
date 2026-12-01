@@ -555,33 +555,55 @@ if __name__ == "__main__":
   if not os.path.exists(os.path.join(MASTER_DIR, "master_meta.json")):
     ArchiveProcessor.process_archive(ARCHIVE_PATH, output_dir=MASTER_DIR, chunk_size=50000)
 
+  # Gamma sweep settings (claybabe, 2026-11-30): the active entry is the
+  # starting point for the sweep; add entries here to sweep more of the
+  # gamma schedule space. The schedule holds gamma_start until
+  # gamma_delay_epochs, then ramps linearly to gamma_end at
+  # gamma_ramp_end_epoch (total_epochs is 180, so the ramp ends at 120).
+  GAMMA_SWEEP = [
+      dict(
+          gamma_start=0.2,
+          gamma_end=0.10,
+          gamma_delay_epochs=10,
+          gamma_ramp_end_epoch=120,
+      ),
+  ]
+  gamma_cfg = GAMMA_SWEEP[0]
+
+  # Build the dataset ONCE, before the run loop (claybabe, 2026-11-30):
+  # the builder used to sit inside the loop, so every run rebuilt a
+  # different dataset. Now every run references the same built set,
+  # because the datamodule's data_dir points at this one location.
+  session_timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+  dataset_dir = os.path.join("checkpoints", f"TEST_{session_timestamp}_dataset")
+  os.makedirs(dataset_dir, exist_ok=True)
+
+  builder = DatasetBuilder(MASTER_DIR)
+  builder.build_dataset(
+    output_dir=dataset_dir,
+    cycle_filter=2,
+    num_select=16,
+    max_shared_prefix=3,
+    shift_offsets=list(range(20)),
+    transform_indices=list(range(48)),
+    off_path_penalty=0.1,
+    branch_depth_k=2,
+    random_seed=None
+  )
+
+  train_batch_size = 768
+  with open(os.path.join(dataset_dir, "dataset_meta.json"), "r") as f:
+      meta = json.load(f)
+  num_classes = meta["num_classes"]
+
   for run in range(6):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     run_name = f"TEST_{timestamp}_run_{run}"
     run_dir = os.path.join("checkpoints", run_name)
     os.makedirs(run_dir, exist_ok=True)
 
-    builder = DatasetBuilder(MASTER_DIR)
-    builder.build_dataset(
-      output_dir=run_dir,
-      cycle_filter=2,
-      num_select=16,
-      max_shared_prefix=3,
-      shift_offsets=list(range(20)),
-      transform_indices=list(range(48)),
-      off_path_penalty=0.1,
-      branch_depth_k=2,
-      random_seed=None
-    )
-
-
-    train_batch_size = 768
-    with open(os.path.join(run_dir, "dataset_meta.json"), "r") as f:
-        meta = json.load(f)
-    num_classes = meta["num_classes"]
-
     datamodule = RubikDataModule(
-        data_dir=run_dir,
+        data_dir=dataset_dir,
         input_type="onehot",
         target_type="onehot",
         batch_size=train_batch_size,
@@ -625,10 +647,10 @@ if __name__ == "__main__":
         target_ratio_pct=0.08,
         ema_epoch_fraction=0.3,
         k_rotations=8,
-        gamma_start=0.2,
-        gamma_end=0.10,
-        gamma_delay_epochs=10,
-        gamma_ramp_end_epoch=120,
+        gamma_start=gamma_cfg["gamma_start"],
+        gamma_end=gamma_cfg["gamma_end"],
+        gamma_delay_epochs=gamma_cfg["gamma_delay_epochs"],
+        gamma_ramp_end_epoch=gamma_cfg["gamma_ramp_end_epoch"],
         augment=True,
         num_classes=num_classes,
         class_weights=datamodule.class_weights,
